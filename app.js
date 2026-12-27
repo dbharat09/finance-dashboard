@@ -12,18 +12,19 @@ import { firebaseConfig } from "./firebase-config.js";
 // ---------- Plan defaults (Bharat's plan, Nov 2026) ----------
 const DEFAULT_CATEGORIES = [
   { id: "rent",        name: "Housing / Rent",        budget: 2426, carryOver: false, color: "#6366f1" },
-  { id: "groceries",   name: "Groceries",             budget: 775,  carryOver: true,  color: "#22c55e" },
-  { id: "utilities",   name: "Utilities & Internet",  budget: 225,  carryOver: true,  color: "#f59e0b" },
-  { id: "dining",      name: "Dining Out",            budget: 200,  carryOver: true,  color: "#ef4444" },
-  { id: "shopping",    name: "Shopping",              budget: 250,  carryOver: true,  color: "#ec4899" },
-  { id: "health",      name: "Health & Medical",      budget: 100,  carryOver: true,  color: "#14b8a6" },
-  { id: "subs",        name: "Subscriptions",         budget: 75,   carryOver: true,  color: "#8b5cf6" },
-  { id: "personal",    name: "Personal Care",         budget: 75,   carryOver: true,  color: "#f97316" },
-  { id: "entertainment", name: "Entertainment",       budget: 100,  carryOver: true,  color: "#06b6d4" },
-  { id: "travel",      name: "Travel",                budget: 150,  carryOver: true,  color: "#3b82f6" },
-  { id: "buffer",      name: "Buffer / Miscellaneous", budget: 124, carryOver: true,  color: "#64748b" },
+  { id: "groceries",   name: "Groceries",             budget: 775,  carryOver: false,  color: "#22c55e" },
+  { id: "utilities",   name: "Utilities & Internet",  budget: 225,  carryOver: false,  color: "#f59e0b" },
+  { id: "dining",      name: "Dining Out",            budget: 200,  carryOver: false,  color: "#ef4444" },
+  { id: "shopping",    name: "Shopping",              budget: 250,  carryOver: false,  color: "#ec4899" },
+  { id: "health",      name: "Health & Medical",      budget: 100,  carryOver: false,  color: "#14b8a6" },
+  { id: "subs",        name: "Subscriptions",         budget: 75,   carryOver: false,  color: "#8b5cf6" },
+  { id: "personal",    name: "Personal Care",         budget: 75,   carryOver: false,  color: "#f97316" },
+  { id: "entertainment", name: "Entertainment",       budget: 100,  carryOver: false,  color: "#06b6d4" },
+  { id: "travel",      name: "Travel",                budget: 150,  carryOver: false,  color: "#3b82f6" },
+  { id: "buffer",      name: "Buffer / Miscellaneous", budget: 124, carryOver: false,  color: "#64748b" },
+  { id: "car-expenses", name: "Car Expenses", budget: 1000, carryOver: false, color: "#eab308" },
 ];
-const DEFAULT_PLAN = { income: 6000, savingsTarget: 1500, categories: DEFAULT_CATEGORIES };
+const DEFAULT_PLAN = { income: 7000, savingsTarget: 1500, settingsV2: true, categories: DEFAULT_CATEGORIES };
 
 // ---------- State ----------
 let app, auth, db, user = null, householdId = null;
@@ -33,6 +34,8 @@ let editingId = null;        // expense id currently loaded in the form, if any
 let viewMonth = monthKey(new Date());
 let pieChart = null;
 let unsubscribers = [];
+let expandedCats = new Set();
+let migratingPlan = false;
 
 const $ = (id) => document.getElementById(id);
 const money = (n) => "$" + Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
@@ -151,6 +154,19 @@ function subscribeHousehold() {
   unsubscribers.push(onSnapshot(doc(db, "households", householdId, "meta", "plan"), (s) => {
     if (s.exists()) {
       plan = s.data();
+      if (!plan.settingsV2 && !migratingPlan) {
+        migratingPlan = true;
+        const cats = (plan.categories || []).map((c) => ({ ...c, carryOver: false }));
+        if (!cats.some((c) => c.id === "car-expenses" || /car/i.test(c.name))) {
+          const budgetSum = cats.reduce((a, c) => a + Number(c.budget || 0), 0);
+          const room = Math.max(0, (7000 - Number(plan.savingsTarget || 1500)) - budgetSum);
+          cats.push({ id: "car-expenses", name: "Car Expenses", budget: room, carryOver: false, color: "#eab308" });
+        }
+        const migrated = { ...plan, income: 7000, settingsV2: true, categories: cats };
+        plan = migrated;
+        setDoc(doc(db, "households", householdId, "meta", "plan"), migrated)
+          .catch(() => {}).finally(() => { migratingPlan = false; });
+      }
       const anchor = planAnchor();
       if (viewMonth < anchor) viewMonth = anchor;
       render();
@@ -178,21 +194,9 @@ function planAnchor() {
   const earliest = expenses.reduce((a, e) => (e.date.slice(0, 7) < a ? e.date.slice(0, 7) : a), "9999-99");
   return earliest < cur ? earliest : cur;
 }
-// Effective budget for a category in a month: base budget plus rolled-over
-// leftovers from previous months (only when carryOver is on). Overspending
-// never carries.
+// No carry-over: every month starts fresh at the category budget.
 function effectiveBudget(cat, key) {
-  if (!cat.carryOver) return { effective: cat.budget, carriedIn: 0 };
-  const anchor = planAnchor();
-  if (key <= anchor) return { effective: cat.budget, carriedIn: 0 };
-  let eff = cat.budget, carriedIn = 0, m = anchor;
-  while (m < key) {
-    const leftover = Math.max(0, eff - spentIn(cat.id, m));
-    carriedIn = leftover;
-    eff = cat.budget + leftover;
-    m = shiftMonth(m, 1);
-  }
-  return { effective: eff, carriedIn };
+  return { effective: cat.budget, carriedIn: 0 };
 }
 
 // ---------- Rendering ----------
@@ -217,7 +221,7 @@ function render() {
 
   $("plan-line").textContent =
     `Income ${money(plan.income)} − savings target ${money(plan.savingsTarget)} = ${money(plan.income - plan.savingsTarget)} spending plan` +
-    (effTotal !== plan.income - plan.savingsTarget ? ` · effective budget this month ${money(effTotal)} with carry-overs` : "");
+    ` · total category budgets ${money(effTotal)} · no carry-over`;
   $("sum-income").textContent = money(plan.income);
   $("sum-spent").textContent = money(spentTotal);
   $("sum-left").textContent = money(effTotal - spentTotal);
@@ -231,8 +235,8 @@ function render() {
     ? `On track — target ${money(plan.savingsTarget)}`
     : `Below the ${money(plan.savingsTarget)} target`;
 
-  // Category cards
-  $("category-cards").innerHTML = perCat.map(({ cat, effective, carriedIn, spent, remaining, ratio }) => {
+  // Category cards (click a category to see its expenses under it)
+  $("category-cards").innerHTML = perCat.map(({ cat, effective, spent, remaining, ratio }) => {
     const p = effective > 0 ? Math.min(100, (spent / effective) * 100) : 0;
     const tag = spent > effective
       ? `<span class="tag over-tag">Over budget</span>`
@@ -241,14 +245,51 @@ function render() {
     const meta = spent > effective
       ? `${money(spent - effective)} over the ${money(effective)} budget · ${pctText}`
       : `${money(remaining)} left of ${money(effective)} budget · ${pctText}`;
+    const catExpenses = expenses.filter((e) => e.categoryId === cat.id && e.date.startsWith(viewMonth));
+    const open = expandedCats.has(cat.id);
+    const list = catExpenses.length ? catExpenses.map((e) =>
+      `<li><span>${e.date.slice(5)}${e.note ? " — " + e.note : ""}</span>
+        <span class="amt">${money(e.amount)}</span>
+        <button data-edit="${e.id}" title="Edit">✎</button>
+        <button data-del="${e.id}" title="Delete">✕</button></li>`).join("")
+      : `<li class="muted">No expenses in this category this month.</li>`;
     return `<div class="card cat-card">
-      <div class="top"><span class="dot" style="background:${cat.color}"></span>
-      <span class="name">${cat.name}</span>${tag}<span class="spent">${money(spent)}</span></div>
-      ${carriedIn > 0 ? `<div class="carried">+${money(carriedIn)} carried from last month</div>` : ""}
+      <button type="button" class="cat-head" data-cat-toggle="${cat.id}" aria-expanded="${open}">
+        <span class="dot" style="background:${cat.color}"></span>
+        <span class="name">${cat.name}</span>${tag}<span class="spent">${money(spent)}</span>
+        <span class="chev" aria-hidden="true">${open ? "▴" : "▾"}</span>
+      </button>
       <div class="bar"><div class="fill ${spent > effective ? "over" : ""}" style="width:${p}%;background:${spent > effective ? "" : cat.color}"></div></div>
-      <div class="meta">${meta}</div>
+      <div class="meta">${meta} · ${catExpenses.length} expense${catExpenses.length === 1 ? "" : "s"} — tap category to ${open ? "hide" : "see"} them</div>
+      ${open ? `<ul class="expenses cat-expenses">${list}</ul>` : ""}
     </div>`;
   }).join("");
+  document.querySelectorAll("[data-cat-toggle]").forEach((b) => {
+    b.onclick = () => {
+      const id = b.dataset.catToggle;
+      expandedCats.has(id) ? expandedCats.delete(id) : expandedCats.add(id);
+      render();
+    };
+  });
+  document.querySelectorAll("[data-del]").forEach((b) => {
+    b.onclick = () => deleteDoc(doc(db, "households", householdId, "expenses", b.dataset.del));
+  });
+  document.querySelectorAll("[data-edit]").forEach((b) => {
+    b.onclick = () => startEditExpense(b.dataset.edit);
+  });
+
+  // Savings this month: per category and overall
+  const savedRows = [...perCat].sort((a, b) => (b.effective - b.spent) - (a.effective - a.spent));
+  const categorySaved = effTotal - spentTotal;
+  $("savings-list").innerHTML = savedRows.map(({ cat, effective, spent }) => {
+    const saved = effective - spent;
+    return `<li><span class="dot" style="background:${cat.color}"></span>${cat.name}
+      <span class="muted small">budget ${money(effective)} · spent ${money(spent)}</span>
+      <span class="amt ${saved < 0 ? "neg" : ""}">${saved < 0 ? "−" + money(-saved) + " over" : money(saved) + " saved"}</span></li>`;
+  }).join("");
+  $("savings-total").innerHTML =
+    `<strong>Overall saved from category budgets: ${categorySaved < 0 ? "−" + money(-categorySaved) : money(categorySaved)}</strong>` +
+    `<br><span class="muted">Income ${money(plan.income)} − spent ${money(spentTotal)} = ${money(plan.income - spentTotal)} unspent income this month.</span>`;
 
   // Pie chart + legend
   const withSpend = perCat.filter((c) => c.spent > 0);
@@ -272,22 +313,6 @@ function render() {
   sel.innerHTML = plan.categories.map((c) => `<option value="${c.id}">${c.name}</option>`).join("");
   if (prev) sel.value = prev;
   if (!$("exp-date").value) $("exp-date").value = new Date().toISOString().slice(0, 10);
-  const list = expenses.filter((e) => e.date.startsWith(viewMonth));
-  $("expense-list").innerHTML = list.length ? list.map((e) => {
-    const cat = plan.categories.find((c) => c.id === e.categoryId);
-    return `<li><span class="dot" style="background:${cat ? cat.color : "#999"}"></span>
-      <span>${e.date.slice(5)} · ${cat ? cat.name : "?"}${e.note ? " — " + e.note : ""}</span>
-      <span class="amt">${money(e.amount)}</span>
-      <button data-edit="${e.id}" title="Edit">✎</button>
-      <button data-del="${e.id}" title="Delete">✕</button></li>`;
-  }).join("") : `<li class="muted">Nothing logged yet this month.</li>`;
-  document.querySelectorAll("[data-del]").forEach((b) => {
-    b.onclick = () => deleteDoc(doc(db, "households", householdId, "expenses", b.dataset.del));
-  });
-  document.querySelectorAll("[data-edit]").forEach((b) => {
-    b.onclick = () => startEditExpense(b.dataset.edit);
-  });
-
   // Plan editor
   $("plan-income").value = plan.income;
   $("plan-savings").value = plan.savingsTarget;
@@ -296,7 +321,6 @@ function render() {
     `<div class="plan-row"><span class="dot" style="background:${c.color}"></span>
      <input type="text" value="${c.name}" data-name="${i}" aria-label="Category name" />
      <input type="number" min="0" step="1" value="${c.budget}" data-budget="${i}" />
-     <label class="switch"><input type="checkbox" data-carry="${i}" ${c.carryOver ? "checked" : ""} /> carry over</label>
      <button type="button" data-delcat="${i}" title="Delete category">✕</button>
    </div>`).join("");
   document.querySelectorAll("[data-delcat]").forEach((b) => {
@@ -356,16 +380,11 @@ $("plan-toggle").onclick = () => {
   $("plan-toggle").setAttribute("aria-expanded", String(open));
 };
 
-$("expenses-toggle").onclick = () => {
-  const card = $("expenses-card");
-  const open = card.classList.toggle("open");
-  $("expenses-body").classList.toggle("hidden", !open);
-  $("expenses-toggle").setAttribute("aria-expanded", String(open));
-};
 
 // ---------- Plan editor: save / add category / edit / delete ----------
 function readPlanEditor() {
   return {
+    settingsV2: true,
     income: Number($("plan-income").value || 0),
     savingsTarget: Number($("plan-savings").value || 0),
     startMonth: $("plan-start").value || plan.startMonth || monthKey(new Date()),
@@ -373,7 +392,7 @@ function readPlanEditor() {
       ...c,
       name: (document.querySelector(`[data-name="${i}"]`).value || c.name).trim() || c.name,
       budget: Number(document.querySelector(`[data-budget="${i}"]`).value || 0),
-      carryOver: document.querySelector(`[data-carry="${i}"]`).checked,
+      carryOver: false,
     })),
   };
 }

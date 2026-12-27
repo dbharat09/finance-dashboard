@@ -96,14 +96,10 @@
     <h3 class="section-title">Category budgets</h3>
     <div id="category-cards" class="cards categories"></div>
 
-    <div class="card accordion" id="expenses-card">
-      <button class="accordion-head" id="expenses-toggle" type="button" aria-expanded="false">
-        <span>This month's expenses</span>
-        <span class="chev" aria-hidden="true">▾</span>
-      </button>
-      <div class="accordion-body hidden" id="expenses-body">
-        <ul id="expense-list" class="expenses"></ul>
-      </div>
+    <div class="card" id="savings-card">
+      <h3>Savings this month</h3>
+      <ul id="savings-list" class="legend savings-list"></ul>
+      <p id="savings-total"></p>
     </div>
 
     <div class="card accordion" id="plan-card">
@@ -125,7 +121,7 @@
           <button id="btn-add-cat" type="button">Add category</button>
         </div>
         <p id="cat-error" class="error"></p>
-        <p class="muted small">Edit a category's name, budget or carry-over right in its row, then Save plan. Carry-over ON: whatever you don't spend in that category rolls into next month's budget for the same category. Overspending never carries over.</p>
+        <p class="muted small">Edit a category's name or budget right in its row, then Save plan. There is no carry-over: every month starts fresh at the full category budgets.</p>
       </div>
     </div>
   </section>

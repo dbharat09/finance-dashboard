@@ -200,6 +200,8 @@ function effectiveBudget(cat, key) {
 }
 
 // ---------- Rendering ----------
+// Self-heal for phones holding a cached old page: drop the removed card.
+document.getElementById("savings-card")?.remove();
 function render() {
   if (!householdId) return;
   $("month-title").textContent = monthLabel(viewMonth);

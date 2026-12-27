@@ -24,7 +24,7 @@ const DEFAULT_CATEGORIES = [
   { id: "buffer",      name: "Buffer / Miscellaneous", budget: 124, carryOver: false,  color: "#64748b" },
   { id: "car-expenses", name: "Car Expenses", budget: 1000, carryOver: false, color: "#eab308" },
 ];
-const DEFAULT_PLAN = { income: 7000, savingsTarget: 1500, settingsV2: true, categories: DEFAULT_CATEGORIES };
+const DEFAULT_PLAN = { income: 7000, savingsTarget: 1500, settingsV2: true, settingsV3: true, categories: DEFAULT_CATEGORIES };
 
 // ---------- State ----------
 let app, auth, db, user = null, householdId = null;
@@ -162,8 +162,26 @@ function subscribeHousehold() {
           const room = Math.max(0, (7000 - Number(plan.savingsTarget || 1500)) - budgetSum);
           cats.push({ id: "car-expenses", name: "Car Expenses", budget: room, carryOver: false, color: "#eab308" });
         }
-        const migrated = { ...plan, income: 7000, settingsV2: true, categories: cats };
+        const migrated = { ...plan, income: 7000, settingsV2: true, settingsV3: true, categories: cats };
         plan = migrated;
+        setDoc(doc(db, "households", householdId, "meta", "plan"), migrated)
+          .catch(() => {}).finally(() => { migratingPlan = false; });
+      }
+      if (!plan.settingsV3 && !migratingPlan) {
+        // Put any unallocated remainder (income - savings target - budgets)
+        // into Buffer / Miscellaneous, once.
+        const cats = (plan.categories || []).map((c) => ({ ...c }));
+        const budgetSum = cats.reduce((a, c) => a + Number(c.budget || 0), 0);
+        const leftover = Number(plan.income || 7000) - Number(plan.savingsTarget || 0) - budgetSum;
+        let buffer = cats.find((c) => c.id === "buffer" || /miscellaneous/i.test(c.name));
+        if (!buffer) {
+          buffer = { id: "buffer", name: "Buffer / Miscellaneous", budget: 0, carryOver: false, color: "#64748b" };
+          cats.push(buffer);
+        }
+        if (leftover !== 0) buffer.budget = Math.max(0, Number(buffer.budget || 0) + leftover);
+        const migrated = { ...plan, settingsV3: true, categories: cats };
+        plan = migrated;
+        migratingPlan = true;
         setDoc(doc(db, "households", householdId, "meta", "plan"), migrated)
           .catch(() => {}).finally(() => { migratingPlan = false; });
       }
@@ -386,6 +404,7 @@ $("plan-toggle").onclick = () => {
 function readPlanEditor() {
   return {
     settingsV2: true,
+    settingsV3: true,
     income: Number($("plan-income").value || 0),
     savingsTarget: Number($("plan-savings").value || 0),
     startMonth: $("plan-start").value || plan.startMonth || monthKey(new Date()),

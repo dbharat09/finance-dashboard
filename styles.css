@@ -67,5 +67,4 @@ header { display: flex; justify-content: space-between; align-items: center; gap
 .cat-head { display: flex; align-items: baseline; gap: 8px; width: 100%; background: none; border: none; padding: 0; cursor: pointer; color: inherit; font: inherit; text-align: left; }
 .cat-head .chev { color: var(--muted); }
 .cat-expenses { margin-top: 10px; }
-#savings-card { margin-top: 28px; }
-.savings-list .amt.neg { color: var(--danger); }
+.cat-card { cursor: pointer; }

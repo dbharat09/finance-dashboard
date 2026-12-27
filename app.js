@@ -253,7 +253,7 @@ function render() {
         <button data-edit="${e.id}" title="Edit">✎</button>
         <button data-del="${e.id}" title="Delete">✕</button></li>`).join("")
       : `<li class="muted">No expenses in this category this month.</li>`;
-    return `<div class="card cat-card">
+    return `<div class="card cat-card" data-cat-card="${cat.id}">
       <button type="button" class="cat-head" data-cat-toggle="${cat.id}" aria-expanded="${open}">
         <span class="dot" style="background:${cat.color}"></span>
         <span class="name">${cat.name}</span>${tag}<span class="spent">${money(spent)}</span>
@@ -271,6 +271,14 @@ function render() {
       render();
     };
   });
+  document.querySelectorAll("[data-cat-card]").forEach((card) => {
+    card.onclick = (ev) => {
+      if (ev.target.closest("button")) return;
+      const id = card.dataset.catCard;
+      expandedCats.has(id) ? expandedCats.delete(id) : expandedCats.add(id);
+      render();
+    };
+  });
   document.querySelectorAll("[data-del]").forEach((b) => {
     b.onclick = () => deleteDoc(doc(db, "households", householdId, "expenses", b.dataset.del));
   });
@@ -278,18 +286,6 @@ function render() {
     b.onclick = () => startEditExpense(b.dataset.edit);
   });
 
-  // Savings this month: per category and overall
-  const savedRows = [...perCat].sort((a, b) => (b.effective - b.spent) - (a.effective - a.spent));
-  const categorySaved = effTotal - spentTotal;
-  $("savings-list").innerHTML = savedRows.map(({ cat, effective, spent }) => {
-    const saved = effective - spent;
-    return `<li><span class="dot" style="background:${cat.color}"></span>${cat.name}
-      <span class="muted small">budget ${money(effective)} · spent ${money(spent)}</span>
-      <span class="amt ${saved < 0 ? "neg" : ""}">${saved < 0 ? "−" + money(-saved) + " over" : money(saved) + " saved"}</span></li>`;
-  }).join("");
-  $("savings-total").innerHTML =
-    `<strong>Overall saved from category budgets: ${categorySaved < 0 ? "−" + money(-categorySaved) : money(categorySaved)}</strong>` +
-    `<br><span class="muted">Income ${money(plan.income)} − spent ${money(spentTotal)} = ${money(plan.income - spentTotal)} unspent income this month.</span>`;
 
   // Pie chart + legend
   const withSpend = perCat.filter((c) => c.spent > 0);
@@ -370,7 +366,10 @@ $("expense-form").onsubmit = async (ev) => {
       ...data, createdBy: user.uid, createdAt: serverTimestamp(),
     });
   }
+  viewMonth = data.date.slice(0, 7);
+  expandedCats.add(data.categoryId);
   resetExpenseForm();
+  render();
 };
 
 $("plan-toggle").onclick = () => {
